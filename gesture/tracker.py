@@ -2,10 +2,16 @@
 
 A gesture fires only when it wins enough recent frames for the same hand, and then not again
 for that camera until its cooldown has passed. One wave therefore triggers one automation.
+
+Static gestures must also be held still: if the hand moved more than `max_motion` hand-lengths
+across the agreeing frames, nothing fires. In a single frame a wave looks exactly like an open
+palm; this is what tells them apart.
 """
 import time
 from collections import deque
 from dataclasses import dataclass
+
+import numpy as np
 
 
 @dataclass(frozen=True)
@@ -26,6 +32,7 @@ class GestureTracker:
         cooldown: float = 3.0,
         max_age: float = 2.0,
         none_label: str = "none",
+        max_motion: float | None = 0.3,
     ):
         if min_votes > window:
             raise ValueError("min_votes cannot be larger than window")
@@ -35,23 +42,41 @@ class GestureTracker:
         self.cooldown = cooldown
         self.max_age = max_age
         self.none_label = none_label
-        self._history: dict[tuple[str, str], deque[tuple[str, float, float]]] = {}
+        self.max_motion = max_motion
+        self.last_motion: float | None = None  # motion measured on the latest update, for --verbose
+        # per (camera, hand): (gesture, confidence, time, hand centre or None, hand length or None)
+        self._history: dict[tuple[str, str], deque[tuple]] = {}
         self._last_fired: dict[tuple[str, str], float] = {}
 
     def update(
-        self, camera: str, hand: str, gesture: str, confidence: float, now: float | None = None
+        self,
+        camera: str,
+        hand: str,
+        gesture: str,
+        confidence: float,
+        now: float | None = None,
+        points: np.ndarray | None = None,
     ) -> GestureEvent | None:
+        """`points`: the hand's (21, 2+) landmarks in pixels. Without them motion is not checked."""
         now = time.monotonic() if now is None else now
         history = self._history.setdefault((camera, hand), deque(maxlen=self.window))
         while history and now - history[0][2] > self.max_age:
             history.popleft()  # frames from an earlier, unrelated appearance
-        history.append((gesture, confidence, now))
+        centre, length = _centre_and_length(points)
+        history.append((gesture, confidence, now, centre, length))
+        self.last_motion = None
 
         if gesture == self.none_label or confidence < self.min_confidence:
             return None
-        votes = [c for g, c, _ in history if g == gesture and c >= self.min_confidence]
-        if len(votes) < self.min_votes:
+        agreeing = [f for f in history if f[0] == gesture and f[1] >= self.min_confidence]
+        if len(agreeing) < self.min_votes:
             return None
+        # Only the most recent agreeing frames: a hand that waved and then stopped fires
+        # as soon as it has been still for `min_votes` frames.
+        self.last_motion = _motion(agreeing[-self.min_votes:])
+        if self.max_motion is not None and self.last_motion is not None and self.last_motion > self.max_motion:
+            return None
+        votes = [f[1] for f in agreeing]
 
         key = (camera, gesture)
         last = self._last_fired.get(key)
@@ -67,3 +92,20 @@ class GestureTracker:
             return
         for key in [k for k in self._history if k[0] == camera]:
             del self._history[key]
+
+
+def _centre_and_length(points: np.ndarray | None) -> tuple[np.ndarray | None, float | None]:
+    if points is None:
+        return None, None
+    xy = np.asarray(points, dtype=np.float32)[:, :2]
+    length = float(np.linalg.norm(xy[9] - xy[0]))  # wrist to middle-finger knuckle: stable whatever the fingers do
+    return xy.mean(axis=0), length if length > 0 else None
+
+
+def _motion(frames: list[tuple]) -> float | None:
+    """Largest distance between any two hand centres, in hand-lengths (so it ignores distance to camera)."""
+    if any(f[3] is None or f[4] is None for f in frames):
+        return None
+    centres = np.stack([f[3] for f in frames])
+    spread = float(np.linalg.norm(centres[:, None] - centres[None], axis=-1).max())
+    return spread / float(np.median([f[4] for f in frames]))

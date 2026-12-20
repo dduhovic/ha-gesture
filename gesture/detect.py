@@ -24,6 +24,7 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument("--votes", type=int, default=3, help="frames in the window that must agree (default: %(default)s)")
     p.add_argument("--min-confidence", type=float, default=0.7, help="ignore predictions below this (default: %(default)s)")
     p.add_argument("--cooldown", type=float, default=3.0, help="seconds before the same gesture can fire again (default: %(default)s)")
+    p.add_argument("--max-motion", type=float, default=0.3, help="hand must move less than this many hand-lengths while the gesture is held, so a wave is not an open palm; 0 disables (default: %(default)s)")
     p.add_argument("--preview", action="store_true", help="show a window with hands and predictions")
     p.add_argument("--verbose", action="store_true", help="print every per-frame prediction, not just events")
     p.add_argument("--mirrored", action="store_true", help="source is a mirrored/selfie image (affects left/right only)")
@@ -34,21 +35,24 @@ def run(args: argparse.Namespace) -> None:
     live = is_live(args.source)
     # Still images / video files: judge each frame on its own, no voting or cooldown across them.
     window, votes, cooldown = (args.window, args.votes, args.cooldown) if live else (1, 1, 0.0)
-    tracker = GestureTracker(window=window, min_votes=votes, min_confidence=args.min_confidence, cooldown=cooldown)
+    tracker = GestureTracker(window=window, min_votes=votes, min_confidence=args.min_confidence, cooldown=cooldown,
+                             max_motion=args.max_motion or None)
     classifier = GestureClassifier(args.model)
 
     with HandDetector(max_hands=args.max_hands, mirrored=args.mirrored) as detector:
         for frame in frames(args.source, fps=args.fps if live else None):
             for hand in detector.detect(frame):
                 gesture, confidence = classifier.predict(hand.points)
+                event = tracker.update(camera, hand.handedness, gesture, confidence, points=hand.points)
                 if args.verbose:
-                    print(f"  {hand.handedness:<5} {gesture:<15} {confidence:.2f}", flush=True)
-                event = tracker.update(camera, hand.handedness, gesture, confidence)
+                    motion = "" if tracker.last_motion is None else f"  motion {tracker.last_motion:.2f}"
+                    print(f"  {hand.handedness:<5} {gesture:<15} {confidence:.2f}{motion}", flush=True)
                 if event:
                     print(json.dumps({"camera": event.camera, "hand": event.hand, "gesture": event.gesture,
                                       "confidence": round(event.confidence, 3), "time": time.time()}), flush=True)
                 if args.preview:
-                    draw_hand(frame, hand, f"{hand.handedness}: {gesture} {confidence:.0%}")
+                    moving = tracker.max_motion is not None and (tracker.last_motion or 0) > tracker.max_motion
+                    draw_hand(frame, hand, f"{hand.handedness}: {gesture} {confidence:.0%}" + (" (moving)" if moving else ""))
             if args.preview:
                 cv2.imshow("detect (q to quit)", frame)
                 if cv2.waitKey(1 if live else 0) & 0xFF == ord("q"):

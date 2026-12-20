@@ -80,6 +80,12 @@ A gesture fires when it wins 3 of the last 5 frames (`--votes`, `--window`) abov
 confidence (`--min-confidence`), then not again for 3 s (`--cooldown`). `--verbose` shows every
 per-frame prediction.
 
+The hand must also be held still: if it moves more than 0.3 hand-lengths across those frames
+(`--max-motion`), nothing fires. In a single frame a wave looks exactly like an open palm; this is
+what tells them apart. The preview shows "(moving)" when a gesture is held back for this reason,
+and `--verbose` prints the measured motion. If gestures held still don't fire, raise it; if waves
+still trigger, lower it. `--max-motion 0` turns the check off.
+
 If left and right come out swapped, add `--mirrored` (only matters for the `hand` field).
 
 ## Project layout

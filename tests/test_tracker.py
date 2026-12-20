@@ -1,3 +1,4 @@
+import numpy as np
 import pytest
 
 from gesture.tracker import GestureTracker
@@ -62,3 +63,52 @@ def test_hands_vote_separately():
 def test_invalid_config():
     with pytest.raises(ValueError):
         GestureTracker(window=2, min_votes=3)
+
+
+def hand_at(x, y, length=100.0):
+    """Fake 21 landmarks: a hand of the given length (wrist -> middle knuckle) around (x, y)."""
+    pts = np.zeros((21, 3), dtype=np.float32)
+    pts[:, 0], pts[:, 1] = x, y
+    pts[0, 1] = y + length / 2   # wrist
+    pts[9, 1] = y - length / 2   # middle-finger knuckle
+    return pts
+
+
+def feed_moving(tracker, positions, gesture="open_palm", length=100.0, step=0.1):
+    events = []
+    for i, (x, y) in enumerate(positions):
+        e = tracker.update("cam", "right", gesture, 0.9, now=i * step, points=hand_at(x, y, length))
+        if e:
+            events.append(e)
+    return events
+
+
+def test_still_hand_fires():
+    t = GestureTracker(window=5, min_votes=3, max_motion=0.3)
+    jitter = [(500, 300), (503, 298), (498, 302)]  # a few pixels of natural shake
+    assert len(feed_moving(t, jitter)) == 1
+
+
+def test_waving_hand_does_not_fire():
+    t = GestureTracker(window=5, min_votes=3, max_motion=0.3)
+    wave = [(400, 300), (550, 300), (400, 300), (550, 300), (400, 300), (550, 300)]
+    assert feed_moving(t, wave) == []
+
+
+def test_motion_is_relative_to_hand_size():
+    # The same 20 px movement is a big move for a small, far-away hand and a twitch for a close one.
+    positions = [(500, 300), (520, 300), (500, 300)]
+    assert feed_moving(GestureTracker(max_motion=0.3), positions, length=200.0) != []
+    assert feed_moving(GestureTracker(max_motion=0.3), positions, length=40.0) == []
+
+
+def test_fires_once_hand_stops_after_waving():
+    t = GestureTracker(window=5, min_votes=3, max_motion=0.3)
+    wave_then_hold = [(400, 300), (550, 300), (400, 300), (500, 300), (501, 300), (500, 301)]
+    events = feed_moving(t, wave_then_hold)
+    assert len(events) == 1 and events[0].timestamp == pytest.approx(0.5)
+
+
+def test_motion_check_can_be_disabled():
+    t = GestureTracker(window=5, min_votes=3, max_motion=None)
+    assert len(feed_moving(t, [(400, 300), (550, 300), (400, 300)])) == 1

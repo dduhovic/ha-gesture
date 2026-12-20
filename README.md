@@ -77,7 +77,9 @@ Prints one JSON line per gesture event:
 ```
 
 A gesture fires when it wins 3 of the last 5 frames (`--votes`, `--window`) above 70%
-confidence (`--min-confidence`), then not again for 3 s (`--cooldown`). `--verbose` shows every
+confidence (`--min-confidence`). Holding it fires once: it fires again only after your hand shows
+something else or leaves the picture, and at least 3 s later (`--cooldown`). Add `--repeat` to make
+a held gesture fire every 3 s instead, e.g. for "hold to keep turning the volume up". `--verbose` shows every
 per-frame prediction.
 
 The hand must also be held still: if it moves more than 0.3 hand-lengths across those frames
@@ -113,3 +115,8 @@ pytest   # includes an end-to-end train → .tflite → classify test on synthet
 - [ ] Package as a Home Assistant add-on: ingress-only web UI, MQTT credentials from the Supervisor
 - [ ] "Record gesture" and "retrain" buttons in the web UI
 - [ ] Motion gestures (swipe/wave) from sequences of frames
+- [ ] Continuous controls: hand position or finger spread as a value, not an event
+  - "Grab and move": hold a flat hand to grab, move it up/down to set brightness or volume
+    (hand position stays reliable even on far-away cameras; exempt from the hold-still check)
+  - Pinch dimmer: thumb–index gap as a value (webcam distance only: fingertips blur when far)
+  - Needs Home Assistant to receive values (e.g. a `number` entity or brightness deltas over MQTT)

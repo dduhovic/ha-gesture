@@ -112,3 +112,37 @@ def test_fires_once_hand_stops_after_waving():
 def test_motion_check_can_be_disabled():
     t = GestureTracker(window=5, min_votes=3, max_motion=None)
     assert len(feed_moving(t, [(400, 300), (550, 300), (400, 300)])) == 1
+
+
+def test_held_gesture_fires_once():
+    t = GestureTracker(window=5, min_votes=3, cooldown=3.0)
+    assert len(feed(t, [("open_palm", 0.9)] * 100, step=0.1)) == 1   # 10 s of holding it
+
+
+def test_repeat_fires_every_cooldown_while_held():
+    t = GestureTracker(window=5, min_votes=3, cooldown=3.0, repeat=True)
+    assert len(feed(t, [("open_palm", 0.9)] * 100, step=0.1)) == 4   # at 0.2, 3.2, 6.2, 9.2 s
+
+
+def test_fires_again_after_hand_lets_go():
+    t = GestureTracker(window=5, min_votes=3, cooldown=3.0)
+    seq = [("open_palm", 0.9)] * 40 + [("none", 0.9)] * 5 + [("open_palm", 0.9)] * 5
+    assert len(feed(t, seq)) == 2
+
+
+def test_brief_flicker_does_not_release():
+    t = GestureTracker(window=5, min_votes=3, cooldown=3.0)
+    seq = [("open_palm", 0.9)] * 40 + [("none", 0.9)] * 2 + [("open_palm", 0.9)] * 40
+    assert len(feed(t, seq)) == 1
+
+
+def test_fires_again_after_hand_leaves_picture():
+    t = GestureTracker(window=5, min_votes=3, cooldown=3.0, max_age=2.0)
+    assert len(feed(t, [("open_palm", 0.9)] * 40)) == 1                 # 0 – 3.9 s
+    assert len(feed(t, [("open_palm", 0.9)] * 5, start=6.5)) == 1       # hand gone 2.6 s, then back
+
+
+def test_switching_gesture_fires_new_one():
+    t = GestureTracker(window=5, min_votes=3)
+    events = feed(t, [("open_palm", 0.9)] * 20 + [("thumbs_up", 0.9)] * 5)
+    assert [e.gesture for e in events] == ["open_palm", "thumbs_up"]

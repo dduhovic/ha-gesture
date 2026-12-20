@@ -25,6 +25,7 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument("--min-confidence", type=float, default=0.7, help="ignore predictions below this (default: %(default)s)")
     p.add_argument("--cooldown", type=float, default=3.0, help="seconds before the same gesture can fire again (default: %(default)s)")
     p.add_argument("--max-motion", type=float, default=0.3, help="hand must move less than this many hand-lengths while the gesture is held, so a wave is not an open palm; 0 disables (default: %(default)s)")
+    p.add_argument("--repeat", action="store_true", help="a held gesture fires again every --cooldown seconds (default: once until the hand lets go)")
     p.add_argument("--preview", action="store_true", help="show a window with hands and predictions")
     p.add_argument("--verbose", action="store_true", help="print every per-frame prediction, not just events")
     p.add_argument("--mirrored", action="store_true", help="source is a mirrored/selfie image (affects left/right only)")
@@ -36,7 +37,7 @@ def run(args: argparse.Namespace) -> None:
     # Still images / video files: judge each frame on its own, no voting or cooldown across them.
     window, votes, cooldown = (args.window, args.votes, args.cooldown) if live else (1, 1, 0.0)
     tracker = GestureTracker(window=window, min_votes=votes, min_confidence=args.min_confidence, cooldown=cooldown,
-                             max_motion=args.max_motion or None)
+                             max_motion=args.max_motion or None, repeat=args.repeat)
     classifier = GestureClassifier(args.model)
 
     with HandDetector(max_hands=args.max_hands, mirrored=args.mirrored) as detector:

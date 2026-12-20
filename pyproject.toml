@@ -11,6 +11,7 @@ dependencies = [
     "mediapipe>=1.4",        # hand detection + 21 landmarks (pulls in opencv-contrib-python)
     "numpy>=2.0",
     "ai-edge-litert>=2.4",   # runs the trained .tflite model without full TensorFlow
+    "paho-mqtt>=2.1",        # events to Home Assistant
 ]
 
 [project.optional-dependencies]

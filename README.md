@@ -90,6 +90,58 @@ still trigger, lower it. `--max-motion 0` turns the check off.
 
 If left and right come out swapped, add `--mirrored` (only matters for the `hand` field).
 
+## 4. Send to Home Assistant (MQTT)
+
+Needs an MQTT broker that Home Assistant uses, e.g. the Mosquitto add-on. Give the detector its
+own login: in the add-on's Configuration tab, set
+
+```yaml
+logins:
+  - username: gesture_mqtt
+    password: ...
+```
+
+then Save and restart the add-on. (Mosquitto also accepts Home Assistant user logins, but a
+dedicated add-on login is simpler and independent of user settings like "Local access only".)
+
+Put the login in a `.env` file in the project folder (git ignores it). Use the broker's network
+address; `core-mosquitto` only resolves inside Home Assistant:
+
+```sh
+MQTT_HOST=192.168.1.10      # your Home Assistant / broker IP
+MQTT_USERNAME=gesture_mqtt
+MQTT_PASSWORD=...
+```
+
+```sh
+python -m gesture detect --source 0 --camera living_room --mqtt "$MQTT_HOST"
+# or, with MQTT_HOST in .env, --mqtt is picked up automatically:
+python -m gesture detect --source 0 --camera living_room
+```
+
+Home Assistant discovers a **Living room** device with the entity `event.living_room_gesture`
+(Settings → Devices & services → MQTT). Its event types are your trained gestures, so retrain and
+restart the detector to add new ones. It shows as unavailable while the detector isn't running.
+
+Example automation:
+
+```yaml
+triggers:
+  - trigger: state
+    entity_id: event.living_room_gesture
+conditions:
+  - condition: state
+    entity_id: event.living_room_gesture
+    attribute: event_type
+    state: thumbs_up
+actions:
+  - action: light.toggle
+    target:
+      entity_id: light.living_room
+```
+
+Each event also has `hand` (`left`/`right`) and `confidence` attributes.
+
 ## Project layout
 
 | File | Purpose |
@@ -98,6 +150,7 @@ If left and right come out swapped, add `--mirrored` (only matters for the `hand
 | `gesture/features.py` | Normalise points (position/size independent), mirroring, augmentation |
 | `gesture/classifier.py` | Runs the `.tflite` model with LiteRT (no full TensorFlow needed) |
 | `gesture/tracker.py` | Frame voting and cooldowns → `GestureEvent` |
+| `gesture/mqtt.py` | Home Assistant MQTT Discovery and event publishing |
 | `gesture/sources.py` | Webcam / RTSP / video / image folder; live streams always give the newest frame |
 | `gesture/dataset.py` | `data/samples.csv` read/write |
 | `gesture/collect.py`, `train.py`, `detect.py` | The three commands |
@@ -110,8 +163,8 @@ pytest   # includes an end-to-end train → .tflite → classify test on synthet
 ## Roadmap
 
 - [x] Record, train, detect (this step)
-- [ ] Trigger from Frigate: on a `person` event, read a short burst from go2rtc, crop to the person box
-- [ ] Home Assistant MQTT Discovery: one `event` entity per camera (`event.front_door_gesture`)
+- [ ] Only run when someone is there: Frigate `person` events (crop to the person box) or Home Assistant motion/person sensors; until then it runs continuously
+- [x] Home Assistant MQTT Discovery: one `event` entity per camera (`event.front_door_gesture`)
 - [ ] Package as a Home Assistant add-on: ingress-only web UI, MQTT credentials from the Supervisor
 - [ ] "Record gesture" and "retrain" buttons in the web UI
 - [ ] Motion gestures (swipe/wave) from sequences of frames

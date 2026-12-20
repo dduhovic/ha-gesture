@@ -1,9 +1,14 @@
 """Live gesture detection: frames -> hands -> gesture -> voting -> events (printed as JSON lines).
 
 python -m gesture detect --source 0 --preview
+python -m gesture detect --source 0 --camera living_room --mqtt 192.168.1.10   # send to Home Assistant
+
+MQTT login comes from MQTT_USERNAME / MQTT_PASSWORD (environment or a .env file), so the
+password never ends up in your shell history.
 """
 import argparse
 import json
+import os
 import time
 
 import cv2
@@ -29,9 +34,14 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument("--preview", action="store_true", help="show a window with hands and predictions")
     p.add_argument("--verbose", action="store_true", help="print every per-frame prediction, not just events")
     p.add_argument("--mirrored", action="store_true", help="source is a mirrored/selfie image (affects left/right only)")
+    p.add_argument("--mqtt", metavar="HOST", default=os.environ.get("MQTT_HOST"),
+                   help="publish events to this MQTT broker for Home Assistant (default: $MQTT_HOST)")
+    p.add_argument("--mqtt-port", type=int, default=int(os.environ.get("MQTT_PORT", 1883)), help="(default: %(default)s)")
 
 
 def run(args: argparse.Namespace) -> None:
+    if args.mqtt and not args.camera:
+        raise SystemExit("--camera is required with --mqtt, e.g. --camera living_room (it names the Home Assistant entity)")
     camera = args.camera or args.source
     live = is_live(args.source)
     # Still images / video files: judge each frame on its own, no voting or cooldown across them.
@@ -39,7 +49,22 @@ def run(args: argparse.Namespace) -> None:
     tracker = GestureTracker(window=window, min_votes=votes, min_confidence=args.min_confidence, cooldown=cooldown,
                              max_motion=args.max_motion or None, repeat=args.repeat)
     classifier = GestureClassifier(args.model)
+    publisher = None
+    if args.mqtt:
+        from .mqtt import MqttPublisher
 
+        publisher = MqttPublisher(args.mqtt, camera, [g for g in classifier.labels if g != tracker.none_label],
+                                  port=args.mqtt_port, username=os.environ.get("MQTT_USERNAME"),
+                                  password=os.environ.get("MQTT_PASSWORD"))
+        publisher.start()
+    try:
+        _detect(args, camera, live, tracker, classifier, publisher)
+    finally:
+        if publisher:
+            publisher.stop()
+
+
+def _detect(args, camera, live, tracker, classifier, publisher) -> None:
     with HandDetector(max_hands=args.max_hands, mirrored=args.mirrored) as detector:
         for frame in frames(args.source, fps=args.fps if live else None):
             for hand in detector.detect(frame):
@@ -51,6 +76,8 @@ def run(args: argparse.Namespace) -> None:
                 if event:
                     print(json.dumps({"camera": event.camera, "hand": event.hand, "gesture": event.gesture,
                                       "confidence": round(event.confidence, 3), "time": time.time()}), flush=True)
+                    if publisher:
+                        publisher.publish(event.gesture, event.hand, event.confidence)
                 if args.preview:
                     moving = tracker.max_motion is not None and (tracker.last_motion or 0) > tracker.max_motion
                     draw_hand(frame, hand, f"{hand.handedness}: {gesture} {confidence:.0%}" + (" (moving)" if moving else ""))

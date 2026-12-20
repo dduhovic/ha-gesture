@@ -1,0 +1,109 @@
+# ha-gesture
+
+Hand gesture recognition for Home Assistant cameras.
+
+```
+camera frame ──► MediaPipe HandLandmarker ──► 21 hand points ──► small TensorFlow model ──► gesture
+                 (finds hands, Google model)                    (trained on YOUR samples)      │
+                                                                                               ▼
+                                                     voting over recent frames + cooldown ──► event
+```
+
+MediaPipe finds the hands; a tiny classifier you train turns hand points into your own
+gestures. Because the classifier only sees finger positions (not pixels), 50–200 samples per
+gesture are enough, and lighting/background barely matter.
+
+## Setup
+
+Python 3.12+.
+
+```sh
+python3 -m venv .venv
+.venv/bin/pip install -e ".[train,dev]"   # runtime-only install: pip install -e .
+source .venv/bin/activate
+```
+
+The MediaPipe hand model (~8 MB) downloads to `models/` on first run.
+
+## 1. Record samples
+
+Record each gesture for ~20 seconds. Move a bit: turn your hand, change distance, use both hands.
+
+```sh
+python -m gesture collect --label thumbs_up --source 0        # Mac webcam
+python -m gesture collect --label open_palm --source 0
+python -m gesture collect --label none      --source 0        # important, see below
+```
+
+**Record a `none` class.** Relaxed hands, scratching your head, holding a phone, half-made
+gestures. Without it, every hand is forced into some gesture and you get false triggers.
+
+**Record on the cameras you'll use.** Frigate's go2rtc re-streams every camera, so you can
+point straight at it:
+
+```sh
+python -m gesture collect --label thumbs_up --source rtsp://FRIGATE_HOST:8554/front_door --seconds 30
+```
+
+There's a 3-second countdown (`--countdown`), then a sample is saved every 0.15 s
+(`--interval`) while a hand is visible. It also accepts a video file or a folder of images
+(e.g. exported Frigate snapshots). Samples append to `data/samples.csv`: landmark numbers
+only, no images.
+
+## 2. Train
+
+```sh
+python -m gesture train
+```
+
+…or open `notebooks/train.ipynb` for the same thing with charts (sample counts, training
+curves, confusion matrix). It holds back 20% of the samples to measure accuracy and prints which
+gestures get mixed up. Writes `models/gesture_classifier.tflite` and `models/labels.json`.
+
+Training mirrors every sample (so one model covers left and right hands) and adds slightly
+rotated/stretched copies, so it generalises from few samples.
+
+## 3. Detect
+
+```sh
+python -m gesture detect --source 0 --preview
+python -m gesture detect --source rtsp://FRIGATE_HOST:8554/front_door --camera front_door
+```
+
+Prints one JSON line per gesture event:
+
+```json
+{"camera": "front_door", "hand": "right", "gesture": "thumbs_up", "confidence": 0.94, "time": 1797200000.0}
+```
+
+A gesture fires when it wins 3 of the last 5 frames (`--votes`, `--window`) above 70%
+confidence (`--min-confidence`), then not again for 3 s (`--cooldown`). `--verbose` shows every
+per-frame prediction.
+
+If left and right come out swapped, add `--mirrored` (only matters for the `hand` field).
+
+## Project layout
+
+| File | Purpose |
+|---|---|
+| `gesture/landmarks.py` | MediaPipe hand detection → `Hand(points, handedness)` |
+| `gesture/features.py` | Normalise points (position/size independent), mirroring, augmentation |
+| `gesture/classifier.py` | Runs the `.tflite` model with LiteRT (no full TensorFlow needed) |
+| `gesture/tracker.py` | Frame voting and cooldowns → `GestureEvent` |
+| `gesture/sources.py` | Webcam / RTSP / video / image folder; live streams always give the newest frame |
+| `gesture/dataset.py` | `data/samples.csv` read/write |
+| `gesture/collect.py`, `train.py`, `detect.py` | The three commands |
+| `notebooks/train.ipynb` | Training with charts |
+
+```sh
+pytest   # includes an end-to-end train → .tflite → classify test on synthetic data
+```
+
+## Roadmap
+
+- [x] Record, train, detect (this step)
+- [ ] Trigger from Frigate: on a `person` event, read a short burst from go2rtc, crop to the person box
+- [ ] Home Assistant MQTT Discovery: one `event` entity per camera (`event.front_door_gesture`)
+- [ ] Package as a Home Assistant add-on: ingress-only web UI, MQTT credentials from the Supervisor
+- [ ] "Record gesture" and "retrain" buttons in the web UI
+- [ ] Motion gestures (swipe/wave) from sequences of frames

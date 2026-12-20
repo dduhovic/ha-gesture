@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ha-gesture"
+version = "0.1.0"
+description = "Hand gesture recognition for Home Assistant: MediaPipe hand landmarks + a small TensorFlow classifier."
+requires-python = ">=3.12"
+dependencies = [
+    "mediapipe>=1.4",        # hand detection + 21 landmarks (pulls in opencv-contrib-python)
+    "numpy>=2.0",
+    "ai-edge-litert>=2.4",   # runs the trained .tflite model without full TensorFlow
+]
+
+[project.optional-dependencies]
+train = ["tensorflow>=2.22", "matplotlib", "ipykernel", "nbclient"]
+dev = ["pytest"]
+
+[tool.setuptools]
+packages = ["gesture"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
